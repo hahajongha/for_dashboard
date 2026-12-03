@@ -1,39 +1,11 @@
 {
  "task": "monthly",
- "updated_at": "2026-12-02T17:25:37+00:00",
- "status": "success",
- "message": "데이터 + 모델 갱신",
- "guards": {
-  "status": "OK",
-  "errors": 0,
-  "warnings": 0,
-  "items": []
- },
- "validation": {
-  "summary": {
-   "status": "PASS",
-   "errors": 0,
-   "warnings": 0,
-   "info": 10
-  },
-  "items": []
- },
- "model_ran": true,
- "as_of": "2026-11-30",
- "peers": {
-  "status": "ok",
-  "tickers": 12,
-  "kept_old": [],
-  "failed": [],
-  "build": "ok"
- },
- "latest_prices": {
-  "date": "2026-11-30",
-  "tickers": 25,
-  "lagging": [],
-  "missing": []
- },
- "runtime_sec": 52.4,
+ "updated_at": "2026-12-03T21:31:41+00:00",
+ "status": "skipped",
+ "message": "history/2026-11 가 이미 있습니다 (마감 월 보호, --force로 재계산)",
+ "guards": null,
+ "validation": null,
+ "model_ran": false,
  "market_data_date": "2026-11-30",
  "market_downloaded_at": "2026-12-02T17:25:43",
  "macro_data_date": "2026-12-01",
@@ -49,6 +21,6 @@
   "run_at": "2026-12-02T17:26:17"
  },
  "workflow_url": "https://github.com/hahajongha/for_dashboard/actions/workflows/update-investment-data.yml",
- "run_url": "https://github.com/hahajongha/for_dashboard/actions/runs/46933210716",
+ "run_url": "https://github.com/hahajongha/for_dashboard/actions/runs/47207499881",
  "last_success_at": "2026-12-02T17:25:37+00:00"
 }
