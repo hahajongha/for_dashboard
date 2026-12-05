@@ -12,6 +12,9 @@ Windows 98 레트로 감성의 **대시보드 런처(바탕화면)** 와 그 안
   - 엑셀 읽기는 공용 `dashboards/kospi_xlsx_lite.js`
 - **TAA 인컴 포트폴리오**: `investment_model/` — 미국 ETF 25종 월간 인컴/배당 포트폴리오 모델(Python)과 대시보드.
   데이터 갱신·모델 실행은 이 저장소의 GitHub Actions가 합니다 (아래 [TAA 인컴 포트폴리오](#taa-인컴-포트폴리오-investment_model) 참고)
+- **Account Tracker**: `dashboards/account_tracker.html` — 월급 배분(통장별 이체·출금 체크, 변동 항목 차액 → 공용통장)과
+  투자 계좌(투자원금·월말 평가금액·시간가중 수익률), 연간 투자 계획 트랙을 기록하는 개인 자금 관리 화면.
+  입력값은 이 저장소가 아니라 **사용자의 비공개 저장소**에 저장됩니다 (아래 [Account Tracker](#account-tracker) 참고)
 - **데이터**: `data/kospi_signal.json` — private 저장소 `for_data`에 엑셀을 올리면
   GitHub Actions가 자동으로 생성·발행하는 KOSPI 일별 OHLC (원본 파일의 전체 기간).
   `data/kospi_tiger.json` — 같은 엑셀의 `TIGER` 시트에서 발행하는 ETF 4종 일별 수정 종가 (2 업종 2등주)
@@ -148,6 +151,37 @@ Claude Project에서 개발한 TAA Income Quant PM System v1.0(Model v3.0)을 �
 - **워크플로**: `.github/workflows/update-investment-data.yml`(수동), `investment-model-monthly.yml`(예약),
   `_investment-model-pipeline.yml`(공통), `investment-model-tests.yml`(골든·주문엔진 회귀 테스트)
 - **KOSPI 데이터와의 관계**: TAA 워크플로는 `investment_model/` 아래만 커밋합니다. `data/kospi_signal.json`은 계속 for_data 저장소만 씁니다.
+
+## Account Tracker
+
+`dashboards/account_tracker.html` (화면·동기화 `account_tracker.js`, 계산 `account_tracker_core.js` — 순수 함수, Node에서 `require` 가능).
+연도를 고르고 **월급 관리** · **자산 관리** 두 탭에서 기록합니다. 이 공개 저장소에는 화면 코드만 있고 입력값은 올라오지 않습니다.
+
+- **월급 관리**: DA·HA 실수령액(+기타 수입), 항목마다 금액·재원(공동/DA/HA)·이체 통장, [이체] 완료·[출금] 확인 체크.
+  [변동] 항목(관리비·공과금 등)은 실제 출금액을 적으면 차액(금액 − 실제)이 계산되고, 남은 돈을 공용통장으로 옮긴 뒤 [차액 정리]를 체크합니다.
+  통장별 이체 금액(막대·카드)과 연간 요약(월별 통장 배분 차트·표)을 봅니다. 통장 목록·급여통장·차액 통장은 [설정]에서 바꿉니다.
+- **자산 관리 · 운용 계좌**: 계좌마다 월별 입금·출금·입출금 시점(월초/월중/월말)·월말 평가금액을 적으면
+  투자원금(시작 원금 + 누적 순입금), 평가손익, 단순 수익률, 월 수익률, 연초 이후·시작 이후 TWR, IRR(참고)을 계산합니다.
+- **자산 관리 · 투자 계획 · 트랙**: 계획 항목(연결 계좌·기대수익률·월 납입)으로 12개월 예상 경로를 만들고 실제 평가금액이 따라가는지 그래프·표로 봅니다.
+- **수익률 계산**: 입출금이 있으면 단순 수익률·IRR은 돈을 넣고 뺀 시점에 끌려가므로, 비교용 주 지표는 **시간가중 수익률(TWR)** 입니다.
+  - 월 수익률(Modified Dietz) R = (월말 평가 − 월초 평가 − 순입금) ÷ (월초 평가 + 순입금 × w), w = 그달 남은 기간 비율(월초 1 · 월중 0.5 · 월말 0)
+  - 평가금액이 빈 달은 다음 입력 달과 합친 구간 하나로 계산하고, TWR은 구간 수익률을 곱해 잇습니다.
+  - IRR(금액가중)은 월 단위 현금흐름으로 풀고, 12개월 이상이면 연환산, 미만이면 기간 수익률로 표시합니다.
+  - 계획 경로: r = (1 + 연 기대수익률)^(1/12) − 1, V<sub>m</sub> = V<sub>m−1</sub>(1 + r) + 납입<sub>m</sub>(1 + r)<sup>w</sup>
+- **내보내기**: [내보내기] → Excel(.xlsx: 월급 요약·항목, 계좌 요약·월별, 투자 계획, 계획 대비) / 백업(JSON) / 백업 불러오기.
+- **저장·다른 기기**: 입력은 먼저 이 브라우저(localStorage `acct.*`)에 저장되고, 비공개 저장소를 연결하면 편집 1.5초 뒤 자동 저장,
+  창으로 돌아올 때와 60초마다 다른 기기의 변경을 받아옵니다. 두 기기가 동시에 고치면 항목 단위로 합쳐 저장합니다(같은 칸을 둘 다 고쳤으면 지금 기기 값).
+  **공개 저장소에는 저장하지 않습니다** (연결할 때 확인).
+
+### 다른 기기에서도 같은 값을 보려면 (최초 1회)
+
+1. GitHub에서 **비공개(Private)** 저장소를 하나 만듭니다 — 기본 이름 `for_account` (빈 저장소도 됩니다. 파일은 첫 연결 때 `account_tracker/data.json`으로 생깁니다).
+2. 토큰 만들기: Account Tracker → [설정] → [토큰 만들기 ↗] 또는 GitHub → Settings → Developer settings → Fine-grained tokens → Generate new token
+   - Repository access: **Only select repositories** → 1번 저장소 하나만
+   - Permissions → Repository permissions → **Contents: Read and write** (다른 권한은 필요 없음)
+3. [설정]에서 저장소·경로를 확인하고 토큰(`github_pat_…`)을 붙여넣은 뒤 [연결]. 다른 기기에서도 같은 순서로 연결합니다.
+   - 토큰은 기본으로 그 탭에만(sessionStorage) 두고, [이 기기에 기억]을 켜면 그 브라우저(localStorage `acct.token`)에 남습니다 — 공용 PC에서는 켜지 마세요.
+   - 같은 사이트의 다른 앱 코드는 `acct.*` 키를 읽지 않습니다. 토큰이 새면 GitHub에서 바로 폐기(Revoke)하세요.
 
 ## 새 대시보드 추가하기
 
