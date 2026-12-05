@@ -33,7 +33,7 @@
     doc: null, token: null, conn: { ...DEFAULT_CONN },
     sync: { sha: null, dirty: false, lastSync: "", connKey: "", known: [] }, base: null,
     ui: { year: now.getFullYear(), tab: "salary", month: now.getMonth() + 1, sub: "accounts", acc: "", asOf: 0, plan: "all" },
-    openPlan: new Set(), mut: 0, pushing: false, again: false, err: "", offline: false, blocked: "", pushTimer: 0, localOk: true,
+    openPlan: new Set(), mut: 0, pushing: false, again: false, err: "", offline: false, blocked: "", pushTimer: 0, lastPutAt: 0, dirtySince: 0, localOk: true,
     charts: [], lastLocalWrite: "",
   };
 
@@ -972,7 +972,13 @@
     } catch (e) { throw new HttpError(0, "network"); }
     if (!res.ok) {
       let m = ""; try { m = (await res.json()).message || ""; } catch (e) { /* 본문 없음 */ }
-      throw new HttpError(res.status, res.headers.get("x-ratelimit-remaining") === "0" ? "ratelimit" : m);
+      const limited = res.status === 429 || (res.status === 403 && (res.headers.get("x-ratelimit-remaining") === "0" || /rate limit/i.test(m)));
+      const err = new HttpError(res.status, limited ? "ratelimit" : m);
+      if (limited) { // GitHub 안내: retry-after(초) → x-ratelimit-reset(epoch 초) → 없으면 1분 이상 기다림
+        const ra = +res.headers.get("retry-after"), reset = +res.headers.get("x-ratelimit-reset");
+        err.waitMs = ra > 0 ? ra * 1000 : reset > 0 ? reset * 1000 - Date.now() : 60000;
+      }
+      throw err;
     }
     return res.status === 204 ? null : res.json();
   }
@@ -1006,7 +1012,8 @@
     switch (e.status) {
       case 0: return "GitHub에 연결하지 못했습니다(오프라인?). 이 기기에 저장해 두고 연결되면 다시 저장합니다.";
       case 401: return "토큰이 올바르지 않거나 만료되었습니다. 설정에서 새 토큰을 넣어 주세요.";
-      case 403: return e.detail === "ratelimit" ? "GitHub API 요청 한도를 넘었습니다. 잠시 뒤 다시 시도합니다." : `토큰에 ${repo}의 Contents 쓰기 권한이 없습니다 (Read and write 필요).`;
+      case 403: case 429: if (e.detail === "ratelimit") return `GitHub 요청 한도에 걸렸습니다. 이 기기에 저장해 두고 약 ${Math.max(1, Math.round(rateWait(e) / 60000))}분 뒤 다시 저장합니다.`;
+        return `토큰에 ${repo}의 Contents 쓰기 권한이 없습니다 (Read and write 필요).`;
       case 404: return `${repo}를 찾지 못했습니다. 저장소 이름과, 토큰의 Repository access에 이 저장소가 들어 있는지 확인하세요.`;
       case 409: case 422: return "다른 기기의 저장과 겹쳤습니다. 다시 맞춥니다.";
       default: return `GitHub 오류 (HTTP ${e.status}${e.detail ? `: ${e.detail}` : ""})`;
@@ -1034,15 +1041,23 @@
     return r;
   }
 
+  /* 자동 저장 간격: 고친 뒤 1.5초 조용하면 저장하되, 저장끼리는 15초 이상 띄우고, 고친 지 30초 안에는 저장한다.
+     저장 1번 = 커밋 1개. GitHub의 쓰기 한도(시간당 500회)를 기기 하나가 넘지 않도록(최대 시간당 240회) */
+  const PUSH_QUIET = 1500, PUSH_GAP = 15000, PUSH_MAXWAIT = 30000;
+  const rateWait = (e) => Math.min(15 * 60000, Math.max(60000, (e && e.waitMs) || 0));
   function schedulePush() {
     if (!connected() || S.blocked) return;
+    const now = Date.now();
+    if (!S.dirtySince) S.dirtySince = now;
+    const due = Math.max(Math.min(now + PUSH_QUIET, S.dirtySince + PUSH_MAXWAIT), S.lastPutAt + PUSH_GAP);
     clearTimeout(S.pushTimer);
-    S.pushTimer = setTimeout(() => { pushNow(); }, 1500);
+    S.pushTimer = setTimeout(() => { pushNow(); }, Math.max(0, due - now));
   }
   async function pushDoc(sha) {
     const mutAt = S.mut;
     const out = AT.clone(S.doc);
     out.rev = (out.rev || 0) + 1; out.savedAt = new Date().toISOString(); out.savedBy = deviceName();
+    S.dirtySince = 0; S.lastPutAt = Date.now(); // 실패한 시도도 간격에 넣는다
     const newSha = await ghPut(JSON.stringify(out, null, 1), sha, out.rev);
     S.doc.rev = out.rev; S.doc.savedAt = out.savedAt; S.doc.savedBy = out.savedBy;
     S.base = JSON.stringify(out);
@@ -1072,7 +1087,11 @@
     S.offline = e instanceof HttpError && e.status === 0;
     S.err = S.offline ? "" : errorText(e);
     if (!(e instanceof HttpError)) S.blocked = S.err;
-    if (S.offline || (e instanceof HttpError && (e.status >= 500 || e.detail === "ratelimit"))) { clearTimeout(S.pushTimer); S.pushTimer = setTimeout(() => pushNow(), 30000); }
+    if (S.offline || (e instanceof HttpError && (e.status >= 500 || e.detail === "ratelimit"))) {
+      clearTimeout(S.pushTimer);
+      S.pushTimer = setTimeout(() => pushNow(), e.detail === "ratelimit" ? rateWait(e) : 30000);
+      if (e.detail === "ratelimit") S.lastPutAt = Date.now() + rateWait(e) - PUSH_GAP; // 기다리는 동안 자동 저장도 멈춤
+    }
     updateSync(); renderBanner();
   }
   function adopt(remote, msg) {
@@ -1212,8 +1231,10 @@
       try { S.doc = AT.normalizeDoc(JSON.parse(e.newValue)); const sy = jget(KEY.sync); if (sy) S.sync = Object.assign(S.sync, sy); S.base = ls.get(KEY.base); scheduleRender(); } catch (x) { /* 무시 */ }
     });
     // 저장소 확인: 화면이 보일 때·주기적으로(변경이 없을 때만 받기)
-    const poll = () => { if (connected() && !S.pushing && !S.blocked && document.visibilityState === "visible") { if (S.sync.dirty) pushNow(); else syncNow(); } };
-    document.addEventListener("visibilitychange", poll);
+    const poll = () => { if (connected() && !S.pushing && !S.blocked && document.visibilityState === "visible") { if (S.sync.dirty) schedulePush(); else syncNow(); } };
+    // 다른 앱·탭으로 넘어가면(모바일은 곧 멈춤) 기다리지 않고 바로 저장. 요청 한도로 기다리는 중이면 그대로 둔다
+    const flush = () => { if (connected() && S.sync.dirty && !S.pushing && !S.blocked && Date.now() >= S.lastPutAt) { clearTimeout(S.pushTimer); pushNow(); } };
+    document.addEventListener("visibilitychange", () => (document.visibilityState === "hidden" ? flush() : poll()));
     window.addEventListener("online", poll);
     setInterval(poll, 60000);
     window.addEventListener("beforeunload", (e) => { if (connected() && S.sync.dirty) { e.preventDefault(); e.returnValue = ""; } });
